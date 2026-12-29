@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #120926;
+    font-family: var(--font-sans);
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 0 rgba(14, 6, 32, 0.92), 0 0 10px rgba(14, 6, 32, 0.65);
+}
+
+.arcade-panel {
+  background: rgba(21, 11, 44, 0.92);
+  border: 2px solid rgba(255, 224, 178, 0.22);
+  box-shadow: 0 10px 0 rgba(8, 3, 20, 0.62), 0 20px 44px rgba(6, 2, 16, 0.65);
+}
+
+.arcade-btn-primary {
+  background: #ff6b2b;
+  color: #1b0a18;
+  border: 2px solid #ffd8a8;
+  box-shadow: 0 5px 0 #9c2b0e, 0 10px 22px rgba(255, 107, 43, 0.35);
+  transition: transform 90ms ease-out, box-shadow 90ms ease-out, background-color 120ms ease-out;
+}
+
+.arcade-btn-primary:hover {
+  background: #ff8243;
+}
+
+.arcade-btn-primary:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #9c2b0e, 0 4px 10px rgba(255, 107, 43, 0.3);
+}
+
+.arcade-btn-secondary {
+  background: rgba(38, 20, 74, 0.92);
+  color: #fff6ec;
+  border: 2px solid rgba(114, 220, 255, 0.38);
+  box-shadow: 0 4px 0 rgba(10, 4, 28, 0.8);
+  transition: transform 90ms ease-out, box-shadow 90ms ease-out, border-color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.arcade-btn-secondary:hover {
+  background: rgba(54, 29, 100, 0.96);
+  border-color: rgba(114, 220, 255, 0.72);
+}
+
+.arcade-btn-secondary:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 rgba(10, 4, 28, 0.8);
+}
+
+.touch-control-btn {
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}

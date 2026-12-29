@@ -1,0 +1,6 @@
+{
+  "name": "CRUST CONTROL: The Last Delivery",
+  "description": "A frantic 2D arcade jetpack pizza delivery game where your exhaust flame doubles as the oven for a swinging pizza box.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
