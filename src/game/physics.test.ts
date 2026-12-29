@@ -323,3 +323,36 @@ test('rapid thrust cycling keeps pendulum attached and finite', () => {
   }
 });
 
+test('mouse-only cruise matches keyboard movement speed, accel, thrust, and fall identically', () => {
+  const kb = makeCourier({ x: 200, y: 400, vx: 0, vy: 0 });
+  const ms = makeCourier({ x: 200, y: 400, vx: 0, vy: 0 });
+
+  // Hold thrust + move right for 40 frames (0.8s), then release thrust for 20 frames (0.4s).
+  for (let i = 0; i < 60; i++) {
+    const thrust = i < 40;
+    const justPressed = i === 0;
+    stepCourierPhysics(
+      kb,
+      { left: false, right: true, thrust, thrustJustPressed: justPressed },
+      { x: 0, y: 0 },
+      0.02,
+      20,
+      PHYSICS_CONSTANTS.MAX_VX
+    );
+    stepCourierPhysics(
+      ms,
+      { left: false, right: false, thrust, thrustJustPressed: justPressed },
+      { x: 0, y: 0 },
+      0.02,
+      20,
+      PHYSICS_CONSTANTS.MAX_VX
+    );
+    assert.ok(Math.abs(kb.vy - ms.vy) < 0.001, `vertical velocity diverged at frame ${i}: ${kb.vy} vs ${ms.vy}`);
+    assert.ok(Math.abs(kb.y - ms.y) < 0.001, `vertical position diverged at frame ${i}: ${kb.y} vs ${ms.y}`);
+    assert.ok(Math.abs(kb.thrustPower - ms.thrustPower) < 0.001, `thrustPower diverged at frame ${i}`);
+    assert.ok(Math.abs(kb.vx - ms.vx) < 2, `horizontal velocity diverged at frame ${i}: ${kb.vx} vs ${ms.vx}`);
+    assert.ok(Math.abs(kb.x - ms.x) < 2, `horizontal position diverged at frame ${i}: ${kb.x} vs ${ms.x}`);
+  }
+  assert.ok(kb.vx > 320 && ms.vx > 320, `both should reach near MAX_VX, got kb=${kb.vx}, ms=${ms.vx}`);
+});
+

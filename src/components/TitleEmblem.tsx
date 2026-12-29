@@ -5,7 +5,7 @@ export function TitleEmblem() {
         viewBox="0 0 430 140"
         className="w-[300px] sm:w-[390px] md:w-[440px] h-auto overflow-visible"
         role="img"
-        aria-label="CRUST CONTROL: The Last Delivery"
+        aria-label="CRUST THRUST: The Last Delivery"
       >
         <defs>
           <linearGradient id="ccFlame" x1="0" y1="0" x2="0" y2="1">
@@ -66,7 +66,7 @@ export function TitleEmblem() {
             strokeWidth="9"
             paintOrder="stroke fill"
           >
-            CONTROL
+            THRUST
           </text>
         </g>
 
@@ -98,7 +98,7 @@ export function TitleEmblem() {
             strokeWidth="9"
             paintOrder="stroke fill"
           >
-            CONTROL
+            THRUST
           </text>
         </g>
       </svg>

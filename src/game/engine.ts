@@ -98,6 +98,26 @@ export class GameEngine {
   private endBeatTimer = 0;
   private pendingGameOver: GameOverInfo | null = null;
 
+  // Fixed-rate simulation pacing with pure visual interpolation (zero physics change).
+  private static readonly FIXED_DT = 1 / 60;
+  private physicsAccum = 0;
+  private interpAlpha = 1;
+  private prevCourierX = 0;
+  private prevCourierY = 0;
+  private prevCourierAngle = 0;
+  private prevCourierThrust = 0;
+  private prevCourierScaleX = 1;
+  private prevCourierScaleY = 1;
+  private prevCourierScarf = 0;
+  private prevPizzaX = 0;
+  private prevPizzaY = 0;
+  private prevPizzaAngle = 0;
+  private prevPizzaTension = 0;
+  private prevCamX = 0;
+  private prevCamY = 0;
+  private renderCourierScratch!: CourierState;
+  private renderPizzaScratch!: PizzaState;
+
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -114,12 +134,47 @@ export class GameEngine {
     this.pizza = this.createPizza(this.stage);
     this.cameraX = this.courier.x + 160;
     this.cameraY = 400;
+    this.renderCourierScratch = { ...this.courier };
+    this.renderPizzaScratch = { ...this.pizza };
+    this.snapInterpolation();
 
     this.handleResize();
     this.bindEvents();
     this.callbacks.onSaveChange(this.save);
     this.syncBodyState();
     this.emitHudSnapshot();
+  }
+
+  private snapInterpolation(): void {
+    this.prevCourierX = this.courier.x;
+    this.prevCourierY = this.courier.y;
+    this.prevCourierAngle = this.courier.angle;
+    this.prevCourierThrust = this.courier.thrustPower;
+    this.prevCourierScaleX = this.courier.scaleX;
+    this.prevCourierScaleY = this.courier.scaleY;
+    this.prevCourierScarf = this.courier.scarfPhase;
+    this.prevPizzaX = this.pizza.x;
+    this.prevPizzaY = this.pizza.y;
+    this.prevPizzaAngle = this.pizza.angle;
+    this.prevPizzaTension = this.pizza.ropeTension;
+    this.prevCamX = this.cameraX;
+    this.prevCamY = this.cameraY;
+  }
+
+  private captureInterpolation(): void {
+    this.prevCourierX = this.courier.x;
+    this.prevCourierY = this.courier.y;
+    this.prevCourierAngle = this.courier.angle;
+    this.prevCourierThrust = this.courier.thrustPower;
+    this.prevCourierScaleX = this.courier.scaleX;
+    this.prevCourierScaleY = this.courier.scaleY;
+    this.prevCourierScarf = this.courier.scarfPhase;
+    this.prevPizzaX = this.pizza.x;
+    this.prevPizzaY = this.pizza.y;
+    this.prevPizzaAngle = this.pizza.angle;
+    this.prevPizzaTension = this.pizza.ropeTension;
+    this.prevCamX = this.cameraX;
+    this.prevCamY = this.cameraY;
   }
 
   private createCourier(stage: StageData): CourierState {
@@ -261,6 +316,9 @@ export class GameEngine {
     const initLookAhead = clamp(logicalW * 0.14, 18, 150);
     this.cameraX = this.courier.x + initLookAhead;
     this.cameraY = this.courier.y - 35;
+    this.physicsAccum = 0;
+    this.interpAlpha = 1;
+    this.snapInterpolation();
 
     if (this.stage.config.isTutorial) {
       this.resetTutorialSteps();
@@ -308,6 +366,9 @@ export class GameEngine {
     this.particles.clear();
     this.callouts = [];
     this.clearInputs();
+    this.physicsAccum = 0;
+    this.interpAlpha = 1;
+    this.snapInterpolation();
     this.setMode('title');
     this.emitHudSnapshot();
   }
@@ -326,6 +387,8 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.playClick();
     this.lastFrameMs = performance.now();
+    this.physicsAccum = 0;
+    this.snapInterpolation();
     this.setMode('playing');
     this.emitHudSnapshot();
   }
@@ -346,10 +409,18 @@ export class GameEngine {
     if (control === 'left') this.touchLeft = active;
     if (control === 'right') this.touchRight = active;
     if (control === 'thrust') {
-      if (active && !this.touchThrust) {
-        this.thrustJustPressedQueued = true;
-      }
-      this.touchThrust = active;
+      this.setThrustInput('touch', active);
+    }
+  }
+
+  private setThrustInput(source: 'key' | 'mouse' | 'touch', active: boolean): void {
+    const wasAnyThrust = this.keyThrust || this.mouseThrust || this.touchThrust;
+    if (source === 'key') this.keyThrust = active;
+    else if (source === 'mouse') this.mouseThrust = active;
+    else this.touchThrust = active;
+    const isAnyThrust = this.keyThrust || this.mouseThrust || this.touchThrust;
+    if (!wasAnyThrust && isAnyThrust) {
+      this.thrustJustPressedQueued = true;
     }
   }
 
@@ -460,8 +531,7 @@ export class GameEngine {
       if (code === 'ArrowLeft' || code === 'KeyA') this.keyLeft = true;
       if (code === 'ArrowRight' || code === 'KeyD') this.keyRight = true;
       if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') {
-        if (!this.keyThrust) this.thrustJustPressedQueued = true;
-        this.keyThrust = true;
+        this.setThrustInput('key', true);
       }
       return;
     }
@@ -489,7 +559,9 @@ export class GameEngine {
     const code = e.code;
     if (code === 'ArrowLeft' || code === 'KeyA') this.keyLeft = false;
     if (code === 'ArrowRight' || code === 'KeyD') this.keyRight = false;
-    if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') this.keyThrust = false;
+    if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') {
+      this.setThrustInput('key', false);
+    }
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
@@ -500,12 +572,7 @@ export class GameEngine {
 
     e.preventDefault();
     this.audio.unlock();
-
-    if (!this.mouseThrust) {
-      this.thrustJustPressedQueued = true;
-    }
-    this.mouseThrust = true;
-    this.emitHudSnapshot();
+    this.setThrustInput('mouse', true);
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
@@ -513,15 +580,15 @@ export class GameEngine {
     // Safeguard ONLY: release thrust if button was released outside the browser/iframe.
     // Cursor position NEVER affects movement or steering.
     if (this.mouseThrust && (e.buttons & 1) === 0) {
-      this.mouseThrust = false;
-      this.emitHudSnapshot();
+      this.setThrustInput('mouse', false);
     }
   };
 
-  private handlePointerRelease = (): void => {
+  private handlePointerRelease = (e: PointerEvent | MouseEvent): void => {
+    if ('pointerType' in e && e.pointerType === 'touch') return;
+    if (e.type !== 'pointercancel' && e.button !== 0) return;
     if (this.mouseThrust) {
-      this.mouseThrust = false;
-      this.emitHudSnapshot();
+      this.setThrustInput('mouse', false);
     }
   };
 
@@ -632,7 +699,36 @@ export class GameEngine {
       return;
     }
 
-    // Active Gameplay Simulation!
+    // Active Gameplay Simulation — consistent 60Hz ticks with smooth visual interpolation.
+    const fixedDt = GameEngine.FIXED_DT;
+    this.physicsAccum = Math.min(this.physicsAccum + dt, fixedDt * 4);
+    let steps = 0;
+    while (this.physicsAccum >= fixedDt && steps < 4) {
+      this.captureInterpolation();
+      const continueLoop = this.stepGameplayFixed(fixedDt);
+      this.physicsAccum -= fixedDt;
+      steps++;
+      if (!continueLoop) {
+        this.physicsAccum = 0;
+        this.snapInterpolation();
+        break;
+      }
+    }
+    this.interpAlpha = clamp(this.physicsAccum / fixedDt, 0, 1);
+
+    // Visual-only effects advance once per display frame for silky smoothness.
+    this.particles.update(dt);
+    this.updateCallouts(dt);
+
+    // Throttle React HUD updates cleanly (~18Hz).
+    this.hudThrottleTimer += dt;
+    if (this.hudThrottleTimer >= 0.055) {
+      this.hudThrottleTimer = 0;
+      this.emitHudSnapshot();
+    }
+  }
+
+  private stepGameplayFixed(dt: number): boolean {
     this.stageElapsed += dt;
 
     // Timer check.
@@ -641,7 +737,7 @@ export class GameEngine {
         'Delivery Timed Out',
         `${this.stage.config.customerName} ordered sushi instead. Gotta fly faster!`
       );
-      return;
+      return false;
     }
 
     const input: InputState = {
@@ -654,13 +750,21 @@ export class GameEngine {
 
     const prevX = this.courier.x;
 
-    // Smooth forward auto-cruise keeps the city scrolling for mouse-only click-to-fly play,
-    // easing to 0 once over the destination pad so landing completes effortlessly.
+    // Shared forward cruise runs at ~76.6% of MAX_VX (276 px/s, another -12.5%) for extra reaction time,
+    // tapering smoothly to 0 over the final approach so mouse-only landings stay clean.
+    const cruiseSpeed = Math.round(PHYSICS_CONSTANTS.MAX_VX * 0.875 * 0.875);
     const pad = this.stage.destinationPad;
-    const overDestPad =
-      this.courier.x >= pad.x - 16 && this.courier.x <= pad.x + pad.width + 20;
-    const baseCruise = this.stage.config.isTutorial ? 118 : 138 + this.stageIndex * 6;
-    const autoCruiseVx = overDestPad ? 0 : baseCruise;
+    const distBeforePad = pad.x - this.courier.x;
+    let autoCruiseVx = 0;
+    if (this.courier.x < pad.x + pad.width + 20) {
+      if (this.courier.x >= pad.x - 16) {
+        autoCruiseVx = 0;
+      } else if (distBeforePad < 160) {
+        autoCruiseVx = Math.max(0, (distBeforePad / 160) * cruiseSpeed);
+      } else {
+        autoCruiseVx = cruiseSpeed;
+      }
+    }
 
     // Wind forces at courier & pizza independently.
     const courierWind = getWindForceAt(this.courier.x, this.courier.y, this.stage.windZones, this.simTime);
@@ -735,21 +839,21 @@ export class GameEngine {
         'Fell Between Skylines',
         'Gravity won that round. Keep a steady feather on the jetpack!'
       );
-      return;
+      return false;
     }
     if (this.courier.health <= 0) {
       this.triggerGameOver(
         'Courier Knocked Out',
         'Too many midair bumps! Watch for drone telegraphs and power lines.'
       );
-      return;
+      return false;
     }
     if (this.pizza.condition <= 0) {
       this.triggerGameOver(
         'Pizza Destroyed',
         'That pie turned into airborne confetti. Protect the box from hazards!'
       );
-      return;
+      return false;
     }
 
     // 7. Tutorial progression.
@@ -760,11 +864,12 @@ export class GameEngine {
 
     // 8. Check successful delivery landing on destination pad!
     this.checkDestinationDelivery();
+    if (this.mode !== 'playing') {
+      return false;
+    }
 
     // 9. Spawn flame, smoke, steam, frost & spark particles.
     this.emitAmbientParticles(cone, dt);
-    this.particles.update(dt);
-    this.updateCallouts(dt);
 
     // 10. Smooth camera lookahead so players see upcoming obstacles clearly.
     const lookAheadX = clamp(this.courier.vx * 0.52 + 120, 60, 260);
@@ -794,12 +899,7 @@ export class GameEngine {
     const estProgress = clamp((this.courier.x - this.stage.spawnX) / Math.max(1, this.stage.destinationPad.x - this.stage.spawnX), 0, 1);
     this.currentScorePreview = Math.round((estTemp + estCond) * (0.35 + estProgress * 0.65));
 
-    // Throttle React HUD updates cleanly (~18Hz).
-    this.hudThrottleTimer += dt;
-    if (this.hudThrottleTimer >= 0.055) {
-      this.hudThrottleTimer = 0;
-      this.emitHudSnapshot();
-    }
+    return true;
   }
 
   private updateTitleAttract(dt: number): void {
@@ -1427,17 +1527,49 @@ export class GameEngine {
 
   private render(): void {
     const shakeMag = this.trauma * this.trauma * 15;
-    const shakeX = (Math.random() * 2 - 1) * shakeMag;
-    const shakeY = (Math.random() * 2 - 1) * shakeMag;
-    const cone = getJetpackExhaustCone(this.courier);
+    const shakeX = shakeMag > 0.01 ? (Math.random() * 2 - 1) * shakeMag : 0;
+    const shakeY = shakeMag > 0.01 ? (Math.random() * 2 - 1) * shakeMag : 0;
+
+    // Interpolate purely visual state between fixed 60Hz ticks (zero gameplay/physics change).
+    const a = this.mode === 'playing' ? this.interpAlpha : 1;
+    let renderCourier = this.courier;
+    let renderPizza = this.pizza;
+    let camX = this.cameraX;
+    let camY = this.cameraY;
+
+    if (this.mode === 'playing') {
+      const rc = this.renderCourierScratch;
+      Object.assign(rc, this.courier);
+      rc.x = this.prevCourierX + (this.courier.x - this.prevCourierX) * a;
+      rc.y = this.prevCourierY + (this.courier.y - this.prevCourierY) * a;
+      rc.angle = this.prevCourierAngle + (this.courier.angle - this.prevCourierAngle) * a;
+      rc.thrustPower = this.prevCourierThrust + (this.courier.thrustPower - this.prevCourierThrust) * a;
+      rc.scaleX = this.prevCourierScaleX + (this.courier.scaleX - this.prevCourierScaleX) * a;
+      rc.scaleY = this.prevCourierScaleY + (this.courier.scaleY - this.prevCourierScaleY) * a;
+      rc.scarfPhase = this.prevCourierScarf + (this.courier.scarfPhase - this.prevCourierScarf) * a;
+
+      const rp = this.renderPizzaScratch;
+      Object.assign(rp, this.pizza);
+      rp.x = this.prevPizzaX + (this.pizza.x - this.prevPizzaX) * a;
+      rp.y = this.prevPizzaY + (this.pizza.y - this.prevPizzaY) * a;
+      rp.angle = this.prevPizzaAngle + (this.pizza.angle - this.prevPizzaAngle) * a;
+      rp.ropeTension = this.prevPizzaTension + (this.pizza.ropeTension - this.prevPizzaTension) * a;
+
+      camX = this.prevCamX + (this.cameraX - this.prevCamX) * a;
+      camY = this.prevCamY + (this.cameraY - this.prevCamY) * a;
+      renderCourier = rc;
+      renderPizza = rp;
+    }
+
+    const cone = getJetpackExhaustCone(renderCourier);
 
     this.renderer.render(this.ctx, {
       stage: this.stage,
-      courier: this.courier,
-      pizza: this.pizza,
+      courier: renderCourier,
+      pizza: renderPizza,
       cone,
-      cameraX: this.cameraX,
-      cameraY: this.cameraY,
+      cameraX: camX,
+      cameraY: camY,
       shakeX,
       shakeY,
       time: this.simTime,

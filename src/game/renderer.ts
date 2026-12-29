@@ -220,6 +220,14 @@ const STARS = Array.from({ length: 64 }, (_, i) => {
 export class GameRenderer {
   private skyCacheCanvas: HTMLCanvasElement | null = null;
   private skyCacheKey = '';
+  private mistGrad: CanvasGradient | null = null;
+  private mistGradKey = '';
+  private bottomGrad: CanvasGradient | null = null;
+  private bottomGradH = 0;
+  private skylineCache = new Map<
+    string,
+    { bwRatio: number; bh: number; hasSpire: boolean; windows: Array<{ x: number; y: number; alpha: number }> }
+  >();
 
   public render(ctx: CanvasRenderingContext2D, state: RenderContextState): void {
     const { viewW, viewH, stage, time } = state;
@@ -237,10 +245,10 @@ export class GameRenderer {
     // 2. Parallax Distant Skylines & Flying Traffic.
     this.drawParallaxCity(ctx, viewW, viewH, theme, state.cameraX, time);
 
-    // 3. World-space camera transform.
+    // 3. World-space camera transform (continuous sub-pixel precision eliminates 1px jitter).
     ctx.scale(worldScale, worldScale);
-    const camOffsetX = Math.round(logicalW * 0.34 - state.cameraX + state.shakeX);
-    const camOffsetY = Math.round(logicalH * 0.5 - state.cameraY + state.shakeY);
+    const camOffsetX = logicalW * 0.34 - state.cameraX + state.shakeX;
+    const camOffsetY = logicalH * 0.5 - state.cameraY + state.shakeY;
     ctx.translate(camOffsetX, camOffsetY);
 
     const viewLeft = -camOffsetX - 180;
@@ -316,11 +324,15 @@ export class GameRenderer {
       }
     }
 
-    // 17. Subtle abyss fog along very bottom edge.
-    const bottomGrad = ctx.createLinearGradient(0, viewH - 70, 0, viewH);
-    bottomGrad.addColorStop(0, 'rgba(18, 8, 38, 0)');
-    bottomGrad.addColorStop(1, 'rgba(14, 5, 28, 0.72)');
-    ctx.fillStyle = bottomGrad;
+    // 17. Subtle abyss fog along very bottom edge (cached gradient avoids per-frame allocation).
+    if (!this.bottomGrad || this.bottomGradH !== viewH) {
+      const grad = ctx.createLinearGradient(0, viewH - 70, 0, viewH);
+      grad.addColorStop(0, 'rgba(18, 8, 38, 0)');
+      grad.addColorStop(1, 'rgba(14, 5, 28, 0.72)');
+      this.bottomGrad = grad;
+      this.bottomGradH = viewH;
+    }
+    ctx.fillStyle = this.bottomGrad;
     ctx.fillRect(0, viewH - 70, viewW, 70);
   }
 
@@ -397,15 +409,17 @@ export class GameRenderer {
       ctx.fillRect(0, 0, w, h);
     }
 
-    // Subtle twinkling stars.
+    // Subtle twinkling stars (single fillStyle + globalAlpha avoids per-star string allocations).
+    ctx.fillStyle = '#fff6e8';
     for (let i = 0; i < STARS.length; i++) {
       const s = STARS[i];
       const twinkle = 0.45 + 0.55 * Math.sin(time * 2.1 + s.phase);
       const px = ((s.x * w - cameraX * 0.025) % w + w) % w;
       const py = s.y * h;
-      ctx.fillStyle = `rgba(255, 246, 232, ${twinkle * 0.75})`;
+      ctx.globalAlpha = twinkle * 0.75;
       ctx.fillRect(px, py, s.r * 2, s.r * 2);
     }
+    ctx.globalAlpha = 1;
   }
 
   private drawParallaxCity(
@@ -420,27 +434,64 @@ export class GameRenderer {
     this.drawSkylineStrip(ctx, w, h, cameraX * 0.12, h * 0.58, 92, theme.farLayer, false, theme.accent, 11);
 
     // Faint drifting traffic streaks between distant & mid skyline.
-    ctx.save();
+    const span = w + 220;
     for (let i = 0; i < 10; i++) {
       const speed = 60 + (i % 4) * 38;
       const dir = i % 2 === 0 ? 1 : -1;
-      const rawX = (i * 230 + time * speed * dir - cameraX * 0.18) % (w + 220);
-      const tx = ((rawX + (w + 220)) % (w + 220)) - 110;
+      const rawX = (i * 230 + time * speed * dir - cameraX * 0.18) % span;
+      const tx = ((rawX + span) % span) - 110;
       const ty = h * (0.56 + (i % 5) * 0.055);
       ctx.fillStyle = dir === 1 ? 'rgba(255, 198, 102, 0.55)' : 'rgba(244, 63, 142, 0.5)';
       ctx.fillRect(tx, ty, 24 + (i % 3) * 10, 2.2);
     }
-    ctx.restore();
 
     // Mid skyline silhouettes with warm scattered windows.
     this.drawSkylineStrip(ctx, w, h, cameraX * 0.28, h * 0.67, 118, theme.midLayer, true, theme.accent, 37);
 
-    // Horizon mist band.
-    const mist = ctx.createLinearGradient(0, h * 0.68, 0, h);
-    mist.addColorStop(0, 'rgba(0,0,0,0)');
-    mist.addColorStop(1, theme.fog);
-    ctx.fillStyle = mist;
+    // Horizon mist band (cached gradient avoids per-frame allocation).
+    const mistKey = `${Math.round(h)}-${theme.fog}`;
+    if (!this.mistGrad || this.mistGradKey !== mistKey) {
+      const mist = ctx.createLinearGradient(0, h * 0.68, 0, h);
+      mist.addColorStop(0, 'rgba(0,0,0,0)');
+      mist.addColorStop(1, theme.fog);
+      this.mistGrad = mist;
+      this.mistGradKey = mistKey;
+    }
+    ctx.fillStyle = this.mistGrad;
     ctx.fillRect(0, h * 0.68, w, h * 0.32);
+  }
+
+  private getSkylineSlot(idx: number, slotW: number, seed: number, drawWindows: boolean) {
+    const key = `${seed}:${idx}`;
+    let entry = this.skylineCache.get(key);
+    if (entry) return entry;
+
+    const hash = Math.abs(Math.sin(idx * 12.9898 + seed) * 43758.5453) % 1;
+    const hash2 = Math.abs(Math.sin(idx * 78.233 + seed * 1.7) * 24634.6345) % 1;
+    const bwRatio = 0.68 + hash * 0.34;
+    const bw = slotW * bwRatio;
+    const bh = 90 + hash2 * 185;
+    const windows: Array<{ x: number; y: number; alpha: number }> = [];
+
+    if (drawWindows) {
+      const cols = Math.max(2, Math.floor((bw - 14) / 14));
+      const rows = Math.min(8, Math.floor((bh - 20) / 18));
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const wh = Math.sin(idx * 19 + r * 31 + c * 17 + seed);
+          if (wh > 0.38) {
+            windows.push({ x: 8 + c * 14, y: 14 + r * 18, alpha: 0.14 + (wh - 0.38) * 0.28 });
+          }
+        }
+      }
+    }
+
+    entry = { bwRatio, bh, hasSpire: hash > 0.72, windows };
+    if (this.skylineCache.size > 160) {
+      this.skylineCache.clear();
+    }
+    this.skylineCache.set(key, entry);
+    return entry;
   }
 
   private drawSkylineStrip(
@@ -458,21 +509,18 @@ export class GameRenderer {
     const startIdx = Math.floor(scrollX / slotW) - 1;
     const count = Math.ceil(w / slotW) + 3;
 
-    ctx.fillStyle = color;
     for (let i = 0; i < count; i++) {
       const idx = startIdx + i;
-      const hash = Math.abs(Math.sin(idx * 12.9898 + seed) * 43758.5453) % 1;
-      const hash2 = Math.abs(Math.sin(idx * 78.233 + seed * 1.7) * 24634.6345) % 1;
+      const slot = this.getSkylineSlot(idx, slotW, seed, drawWindows);
       const bx = idx * slotW - scrollX;
-      const bw = slotW * (0.68 + hash * 0.34);
-      const bh = 90 + hash2 * 185;
-      const by = baseY + 120 - bh;
+      const bw = slotW * slot.bwRatio;
+      const by = baseY + 120 - slot.bh;
 
       ctx.fillStyle = color;
       ctx.fillRect(bx, by, bw, h - by + 20);
 
       // Stepped spire on taller towers.
-      if (hash > 0.72) {
+      if (slot.hasSpire) {
         ctx.fillRect(bx + bw * 0.22, by - 22, bw * 0.56, 22);
         ctx.fillStyle = accent;
         ctx.globalAlpha = 0.35;
@@ -480,18 +528,12 @@ export class GameRenderer {
         ctx.globalAlpha = 1;
       }
 
-      if (drawWindows) {
+      if (slot.windows.length > 0) {
         ctx.fillStyle = accent;
-        const cols = Math.max(2, Math.floor((bw - 14) / 14));
-        const rows = Math.min(8, Math.floor((bh - 20) / 18));
-        for (let r = 0; r < rows; r++) {
-          for (let c = 0; c < cols; c++) {
-            const wh = Math.sin(idx * 19 + r * 31 + c * 17 + seed);
-            if (wh > 0.38) {
-              ctx.globalAlpha = 0.14 + (wh - 0.38) * 0.28;
-              ctx.fillRect(bx + 8 + c * 14, by + 14 + r * 18, 6, 8);
-            }
-          }
+        for (let wIdx = 0; wIdx < slot.windows.length; wIdx++) {
+          const win = slot.windows[wIdx];
+          ctx.globalAlpha = win.alpha;
+          ctx.fillRect(bx + win.x, by + win.y, 6, 8);
         }
         ctx.globalAlpha = 1;
       }

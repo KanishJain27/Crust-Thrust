@@ -259,20 +259,27 @@ export function stepCourierPhysics(
     courier.scaleY = 1.16;
   }
 
-  // Horizontal acceleration with momentum, drag, and optional automatic forward cruise.
+  // Horizontal acceleration with momentum, drag, and shared forward cruise.
   let ax = wind.x;
   let dir = 0;
   if (moveLeft && !moveRight) dir = -1;
   else if (moveRight && !moveLeft) dir = 1;
 
+  const accelMult = courier.grounded ? 1.22 : 1.0;
+  const cruisingForward = dir === 0 && canControl && autoCruiseVx > 0;
   if (dir !== 0) {
-    const accelMult = courier.grounded ? 1.22 : 1.0;
     ax += dir * PHYSICS_CONSTANTS.HORIZ_ACCEL * accelMult;
     courier.facing = dir as 1 | -1;
-  } else if (canControl && autoCruiseVx > 0) {
-    // Smooth cruise controller lets mouse-only click-to-fly players glide forward naturally.
+  } else if (cruisingForward) {
+    // Match keyboard horizontal acceleration up to the cruise target, easing only near target speed.
     const speedError = autoCruiseVx - courier.vx;
-    ax += clamp(speedError * 3.4, -PHYSICS_CONSTANTS.HORIZ_ACCEL * 0.72, PHYSICS_CONSTANTS.HORIZ_ACCEL * 0.82);
+    if (autoCruiseVx >= PHYSICS_CONSTANTS.MAX_VX || speedError >= 35) {
+      ax += PHYSICS_CONSTANTS.HORIZ_ACCEL * accelMult;
+    } else if (speedError > 0) {
+      ax += Math.min(PHYSICS_CONSTANTS.HORIZ_ACCEL * accelMult, speedError * 14);
+    } else {
+      ax += clamp(speedError * 6, -PHYSICS_CONSTANTS.HORIZ_ACCEL * 0.8, 0);
+    }
     courier.facing = 1;
   }
 
@@ -285,13 +292,14 @@ export function stepCourierPhysics(
   courier.vx += ax * dt;
   courier.vy += ay * dt;
 
-  // Exponential air/ground drag for fluid momentum.
+  // Exponential air/ground drag for fluid momentum (identical for keyboard & mouse cruise).
+  const effectiveDir = dir !== 0 ? dir : cruisingForward && courier.vx < autoCruiseVx ? 1 : 0;
   const dragX = courier.grounded ? PHYSICS_CONSTANTS.GROUND_DRAG_X : PHYSICS_CONSTANTS.AIR_DRAG_X;
-  if (dir === 0 && autoCruiseVx <= 0) {
+  if (effectiveDir === 0 && autoCruiseVx <= 0) {
     courier.vx *= Math.exp(-dragX * dt);
-  } else if (dir !== 0 && Math.sign(dir) !== Math.sign(courier.vx)) {
+  } else if (effectiveDir !== 0 && Math.sign(effectiveDir) !== Math.sign(courier.vx)) {
     courier.vx *= Math.exp(-dragX * dt);
-  } else if (dir !== 0) {
+  } else if (effectiveDir !== 0) {
     courier.vx *= Math.exp(-(dragX * 0.22) * dt);
   }
   courier.vy *= Math.exp(-PHYSICS_CONSTANTS.AIR_DRAG_Y * dt);

@@ -119,7 +119,7 @@ export default function App() {
         data-testid="game-canvas"
         draggable={false}
         className="block w-full h-full touch-none select-none"
-        aria-label="CRUST CONTROL game canvas"
+        aria-label="CRUST THRUST game canvas"
       />
 
       {/* Main Menu Overlay — Anchored on Left Negative Space opposite the flying courier */}
