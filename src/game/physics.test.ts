@@ -12,6 +12,7 @@ import {
   stepPizzaPendulum,
   updateTemperature,
 } from './physics';
+import { computeViewportLayout } from './renderer';
 import { STAGE_CONFIGS, buildStage } from './stages';
 import { computeRating, evaluateDelivery } from './scoring';
 import { CourierState, InputState, PHYSICS_CONSTANTS, PizzaState } from './types';
@@ -355,4 +356,63 @@ test('mouse-only cruise matches keyboard movement speed, accel, thrust, and fall
   }
   assert.ok(kb.vx > 320 && ms.vx > 320, `both should reach near MAX_VX, got kb=${kb.vx}, ms=${ms.vx}`);
 });
+
+test('desktop viewport layout remains unchanged across desktop resolutions', () => {
+  const desktopSizes: Array<[number, number]> = [
+    [1024, 768],
+    [1280, 720],
+    [1440, 900],
+    [1920, 1080],
+  ];
+  for (const [w, h] of desktopSizes) {
+    const layout = computeViewportLayout(w, h);
+    const expectedScale = Math.max(0.68, Math.min(1.42, h / 720));
+    assert.equal(layout.isMobile, false, `expected desktop for ${w}x${h}`);
+    assert.equal(layout.worldScale, expectedScale);
+    assert.equal(layout.anchorXFraction, 0.34);
+    assert.equal(layout.logicalW, w / expectedScale);
+    assert.equal(layout.logicalH, h / expectedScale);
+  }
+});
+
+test('mobile viewport scaling keeps courier well-positioned inside visible area at cruise speed', () => {
+  const mobilePortraitSizes: Array<[number, number]> = [
+    [320, 568],
+    [360, 640],
+    [375, 667],
+    [390, 844],
+    [412, 915],
+  ];
+  for (const [w, h] of mobilePortraitSizes) {
+    const layout = computeViewportLayout(w, h);
+    assert.equal(layout.isMobile, true);
+    assert.equal(layout.isPortrait, true);
+    assert.ok(layout.logicalW >= 600, `portrait logicalW too narrow on ${w}x${h}: ${layout.logicalW}`);
+
+    // Simulate steady-state forward cruise speed (276 px/s) camera lookahead.
+    const maxLook = Math.max(48, layout.logicalW * 0.14);
+    const lookAheadX = Math.max(24, Math.min(maxLook, 276 * 0.16 + 32));
+    const camLag = 276 / 7.8;
+    const courierLogicalX = layout.logicalW * layout.anchorXFraction - (lookAheadX - camLag);
+    const normalizedX = courierLogicalX / layout.logicalW;
+    assert.ok(
+      normalizedX > 0.22 && normalizedX < 0.38,
+      `courier fell out of ideal mobile portrait zone on ${w}x${h}: ${normalizedX.toFixed(3)}`
+    );
+  }
+
+  const landscape = computeViewportLayout(844, 390);
+  assert.equal(landscape.isMobile, true);
+  assert.equal(landscape.isPortrait, false);
+  const maxLandscapeLook = Math.min(220, landscape.logicalW * 0.14);
+  const landscapeLookAhead = Math.max(48, Math.min(maxLandscapeLook, 276 * 0.42 + 60));
+  const landscapeCourierX =
+    landscape.logicalW * landscape.anchorXFraction - (landscapeLookAhead - 276 / 6.8);
+  const landscapeNormX = landscapeCourierX / landscape.logicalW;
+  assert.ok(
+    landscapeNormX > 0.18 && landscapeNormX < 0.36,
+    `courier out of mobile landscape zone: ${landscapeNormX.toFixed(3)}`
+  );
+});
+
 

@@ -12,7 +12,7 @@ import {
   stepPizzaPendulum,
   updateTemperature,
 } from './physics';
-import { GameRenderer, ParticlePool } from './renderer';
+import { GameRenderer, ParticlePool, computeViewportLayout } from './renderer';
 import { evaluateDelivery } from './scoring';
 import { STAGE_CONFIGS, buildStage } from './stages';
 import { loadSaveData, persistSaveData, recordStageResult } from './storage';
@@ -311,9 +311,12 @@ export class GameEngine {
     this.inWindZone = false;
     this.clearInputs();
 
-    const worldScale = Math.max(0.68, Math.min(1.42, this.viewH / 720));
-    const logicalW = this.viewW / worldScale;
-    const initLookAhead = clamp(logicalW * 0.14, 18, 150);
+    const layout = computeViewportLayout(this.viewW, this.viewH);
+    const initLookAhead = layout.isMobile
+      ? layout.isPortrait
+        ? clamp(layout.logicalW * 0.06, 20, 48)
+        : clamp(layout.logicalW * 0.1, 28, 96)
+      : clamp(layout.logicalW * 0.14, 18, 150);
     this.cameraX = this.courier.x + initLookAhead;
     this.cameraY = this.courier.y - 35;
     this.physicsAccum = 0;
@@ -872,11 +875,30 @@ export class GameEngine {
     this.emitAmbientParticles(cone, dt);
 
     // 10. Smooth camera lookahead so players see upcoming obstacles clearly.
-    const lookAheadX = clamp(this.courier.vx * 0.52 + 120, 60, 260);
-    const targetCamX = Math.max(this.stage.spawnX + 120, this.courier.x + lookAheadX);
-    const targetCamY = clamp(this.courier.y - 35, 255, 455);
-    this.cameraX = damp(this.cameraX, targetCamX, 5.2, dt);
-    this.cameraY = damp(this.cameraY, targetCamY, 4.4, dt);
+    const layout = computeViewportLayout(this.viewW, this.viewH);
+    if (layout.isMobile) {
+      if (layout.isPortrait) {
+        const maxLook = Math.max(48, layout.logicalW * 0.14);
+        const lookAheadX = clamp(this.courier.vx * 0.16 + 32, 24, maxLook);
+        const targetCamX = Math.max(this.stage.spawnX + 24, this.courier.x + lookAheadX);
+        const targetCamY = clamp(this.courier.y - 35, 255, 455);
+        this.cameraX = damp(this.cameraX, targetCamX, 7.8, dt);
+        this.cameraY = damp(this.cameraY, targetCamY, 4.8, dt);
+      } else {
+        const maxLook = Math.min(220, layout.logicalW * 0.14);
+        const lookAheadX = clamp(this.courier.vx * 0.42 + 60, 48, maxLook);
+        const targetCamX = Math.max(this.stage.spawnX + 80, this.courier.x + lookAheadX);
+        const targetCamY = clamp(this.courier.y - 40, 235, 415);
+        this.cameraX = damp(this.cameraX, targetCamX, 6.8, dt);
+        this.cameraY = damp(this.cameraY, targetCamY, 4.8, dt);
+      }
+    } else {
+      const lookAheadX = clamp(this.courier.vx * 0.52 + 120, 60, 260);
+      const targetCamX = Math.max(this.stage.spawnX + 120, this.courier.x + lookAheadX);
+      const targetCamY = clamp(this.courier.y - 35, 255, 455);
+      this.cameraX = damp(this.cameraX, targetCamX, 5.2, dt);
+      this.cameraY = damp(this.cameraY, targetCamY, 4.4, dt);
+    }
 
     // 11. Continuous procedural audio.
     this.audio.updateContinuous(

@@ -19,6 +19,51 @@ import {
   WindZone,
 } from './types';
 
+export interface ViewportLayout {
+  isMobile: boolean;
+  isPortrait: boolean;
+  worldScale: number;
+  logicalW: number;
+  logicalH: number;
+  anchorXFraction: number;
+}
+
+/**
+ * Computes responsive world scale and horizontal camera anchor.
+ * Desktop viewports (>= 768px wide and >= 540px tall) preserve exact original scaling.
+ */
+export function computeViewportLayout(viewW: number, viewH: number): ViewportLayout {
+  const safeW = Math.max(1, viewW);
+  const safeH = Math.max(1, viewH);
+  const isMobile = safeW < 768 || safeH < 540;
+  const isPortrait = safeW < safeH;
+
+  if (!isMobile) {
+    const worldScale = Math.max(0.68, Math.min(1.42, safeH / 720));
+    return {
+      isMobile: false,
+      isPortrait,
+      worldScale,
+      logicalW: safeW / worldScale,
+      logicalH: safeH / worldScale,
+      anchorXFraction: 0.34,
+    };
+  }
+
+  const worldScale = isPortrait
+    ? clamp(safeW / 600, 0.5, 0.95)
+    : clamp(Math.min(safeH / 580, safeW / 760), 0.56, 0.95);
+
+  return {
+    isMobile: true,
+    isPortrait,
+    worldScale,
+    logicalW: safeW / worldScale,
+    logicalH: safeH / worldScale,
+    anchorXFraction: isPortrait ? 0.38 : 0.34,
+  };
+}
+
 export interface Particle {
   active: boolean;
   x: number;
@@ -233,10 +278,8 @@ export class GameRenderer {
     const { viewW, viewH, stage, time } = state;
     const theme = SKY_THEMES[stage.config.district];
 
-    // Logical world height is 720px so gameplay scales identically across resolutions.
-    const worldScale = Math.max(0.68, Math.min(1.42, viewH / 720));
-    const logicalW = viewW / worldScale;
-    const logicalH = viewH / worldScale;
+    const layout = computeViewportLayout(viewW, viewH);
+    const { worldScale, logicalW, logicalH, anchorXFraction, isMobile } = layout;
 
     ctx.save();
     // 1. Screen-space Sky, Stars & Horizon Sun.
@@ -247,12 +290,13 @@ export class GameRenderer {
 
     // 3. World-space camera transform (continuous sub-pixel precision eliminates 1px jitter).
     ctx.scale(worldScale, worldScale);
-    const camOffsetX = logicalW * 0.34 - state.cameraX + state.shakeX;
+    const camOffsetX = logicalW * anchorXFraction - state.cameraX + state.shakeX;
     const camOffsetY = logicalH * 0.5 - state.cameraY + state.shakeY;
     ctx.translate(camOffsetX, camOffsetY);
 
     const viewLeft = -camOffsetX - 180;
     const viewRight = viewLeft + logicalW + 360;
+    const viewBottom = isMobile ? -camOffsetY + logicalH + 40 : 0;
 
     // 4. Wind zones behind foreground obstacles.
     for (let i = 0; i < stage.windZones.length; i++) {
@@ -272,7 +316,7 @@ export class GameRenderer {
     for (let i = 0; i < stage.buildings.length; i++) {
       const b = stage.buildings[i];
       if (b.x + b.width < viewLeft || b.x > viewRight) continue;
-      this.drawBuilding(ctx, b, time);
+      this.drawBuilding(ctx, b, time, viewBottom);
     }
 
     // 7. Rooftop Antennas.
@@ -540,7 +584,7 @@ export class GameRenderer {
     }
   }
 
-  private drawBuilding(ctx: CanvasRenderingContext2D, b: Building, time: number): void {
+  private drawBuilding(ctx: CanvasRenderingContext2D, b: Building, time: number, minBottom = 0): void {
     // Rooftop props sit behind the parapet rim.
     for (let i = 0; i < b.props.length; i++) {
       const p = b.props[i];
@@ -621,17 +665,19 @@ export class GameRenderer {
       }
     }
 
+    const drawHeight = minBottom > 0 ? Math.max(b.height, minBottom - b.y) : b.height;
+
     // Main building body.
     ctx.fillStyle = b.color;
-    ctx.fillRect(b.x, b.y, b.width, b.height);
+    ctx.fillRect(b.x, b.y, b.width, drawHeight);
 
     // Side shade for crisp architectural form.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-    ctx.fillRect(b.x + b.width - 18, b.y, 18, b.height);
+    ctx.fillRect(b.x + b.width - 18, b.y, 18, drawHeight);
 
     // Bright edge outline on left lip.
     ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.fillRect(b.x, b.y, 4, b.height);
+    ctx.fillRect(b.x, b.y, 4, drawHeight);
 
     // Rooftop rim trim.
     ctx.fillStyle = b.trimColor;
